@@ -114,14 +114,6 @@ public class UserRepository {
                 document -> UserResponse.fromEntity(document.toObject(User.class)));
     }
 
-    public List<AccessUser> accessSnapshot() {
-        return await(users().select("name", "role").get()).getDocuments().stream()
-                .map(document -> new AccessUser(document.getId(), document.getString("name"), document.getString("role")))
-                .toList();
-    }
-
-    public record AccessUser(String id, String name, String role) {}
-
     public boolean upgradePassword(String userId, String expectedCredential, String newHash) {
         DocumentReference reference = users().document(userId);
         return await(firestore.runTransaction(transaction -> {
