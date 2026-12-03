@@ -24,6 +24,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -58,11 +60,14 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
         private final ObjectMapper json = new ObjectMapper();
         private final ExecutorService executor;
         private final ProjectionReconciler reconciliation;
+        private final BenchmarkGraph benchmark;
+        private final Set<String> benchmarkPaths = Set.of("/benchmark/dataset", "/benchmark/status", "/benchmark/traverse", "/benchmark/clear");
 
         private AccessGraphHttpHandler(ServerGremlinExecutor server) {
             super(serializers, gremlinExecutor, graphManager, settings);
             executor = server.getGremlinExecutorService();
             reconciliation = new ProjectionReconciler((JanusGraph) graphManager.getGraph("graph"));
+            benchmark = new BenchmarkGraph((JanusGraph) graphManager.getGraph("graph"));
         }
 
         @Override
@@ -73,7 +78,7 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
             }
             FullHttpRequest request = (FullHttpRequest) message;
             String path = request.uri();
-            if (!path.equals("/health") && !path.equals("/reconcile")) {
+            if (!path.equals("/health") && !path.equals("/reconcile") && !benchmarkPaths.contains(path)) {
                 super.channelRead(context, message);
                 return;
             }
@@ -85,6 +90,10 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
                     byte[] body = new byte[request.content().readableBytes()];
                     request.content().getBytes(request.content().readerIndex(), body);
                     executor.execute(() -> reconcile(context, body));
+                } else if (benchmarkPaths.contains(path) && request.method().equals(HttpMethod.POST)) {
+                    byte[] body = new byte[request.content().readableBytes()];
+                    request.content().getBytes(request.content().readerIndex(), body);
+                    executor.execute(() -> benchmark(context, path, body));
                 } else {
                     reply(context, HttpResponseStatus.METHOD_NOT_ALLOWED, Map.of("message", "Method not allowed"));
                 }
@@ -95,9 +104,34 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
             }
         }
 
+        private void benchmark(ChannelHandlerContext context, String path, byte[] body) {
+            try {
+                BenchmarkGraph.Request request = json.readValue(body, BenchmarkGraph.Request.class);
+                if (request == null) throw new IllegalArgumentException("Expected a JSON request object");
+                Map<String, Object> result;
+                switch (path) {
+                    case "/benchmark/dataset": result = benchmark.prepare(request.vertices); break;
+                    case "/benchmark/status": result = benchmark.status(request.vertices); break;
+                    case "/benchmark/traverse": result = benchmark.traverse(request.vertices, request.depth); break;
+                    case "/benchmark/clear": result = benchmark.clear(request.vertices); break;
+                    default: throw new IllegalArgumentException("Unknown benchmark operation");
+                }
+                reply(context, HttpResponseStatus.OK, result);
+            } catch (IllegalArgumentException | IOException exception) {
+                reply(context, HttpResponseStatus.BAD_REQUEST, Map.of("message", String.valueOf(exception.getMessage())));
+            } catch (NoSuchElementException exception) {
+                reply(context, HttpResponseStatus.NOT_FOUND, Map.of("message", exception.getMessage()));
+            } catch (IllegalStateException exception) {
+                reply(context, HttpResponseStatus.CONFLICT, Map.of("message", exception.getMessage()));
+            } catch (RuntimeException | StackOverflowError exception) {
+                log.error("Graph benchmark operation failed", exception);
+                reply(context, HttpResponseStatus.INTERNAL_SERVER_ERROR, Map.of("message", "Graph benchmark operation failed"));
+            }
+        }
+
         private void reconcile(ChannelHandlerContext context, byte[] body) {
             try {
-                var request = json.readValue(body, ProjectionReconciler.Request.class);
+                ProjectionReconciler.Request request = json.readValue(body, ProjectionReconciler.Request.class);
                 if (request == null) {
                     throw new IllegalArgumentException("Expected a JSON request object");
                 }
@@ -119,7 +153,7 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
                 context.close();
                 return;
             }
-            var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(content));
+            DefaultFullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(content));
             response.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
             HttpUtil.setContentLength(response, content.length);
             HttpUtil.setKeepAlive(response, false);

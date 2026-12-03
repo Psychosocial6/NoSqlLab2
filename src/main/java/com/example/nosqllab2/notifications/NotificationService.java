@@ -3,6 +3,7 @@ package com.example.nosqllab2.notifications;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
@@ -58,7 +59,7 @@ public class NotificationService {
         Pageable firstPage = CassandraPageRequest.first(pageSize);
         Pageable pageable = cursor == null ? firstPage : cursor.pageable();
         for (int scanned = 0; scanned < MAX_MONTHS_PER_PAGE; scanned++) {
-            var slice = ascending
+            Slice<UserNotificationEvent> slice = ascending
                     ? notifications.findHistoryAscending(userId, month.atDay(1), first, end, pageable)
                     : notifications.findHistory(userId, month.atDay(1), first, end, pageable);
             if (slice.hasNext()) {

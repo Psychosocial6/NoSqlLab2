@@ -11,6 +11,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.List;
 
 @Service
 @ConditionalOnProperty(name = "graph.projection.enabled", havingValue = "true")
@@ -29,10 +31,10 @@ class GraphProjectionService {
     }
 
     synchronized ReconciliationResult reconcile(boolean dryRun) {
-        var source = users.accessSnapshot();
+        List<UserRepository.AccessUser> source = users.accessSnapshot();
         GraphProjection projection;
-        try (var input = policyFile.getInputStream()) {
-            var policy = json.readValue(input, AccessPolicy.class);
+        try (InputStream input = policyFile.getInputStream()) {
+            AccessPolicy policy = json.readValue(input, AccessPolicy.class);
             projection = GraphProjection.from(policy, source);
         } catch (IOException | JacksonException | IllegalArgumentException | NullPointerException exception) {
             throw new DataAccessResourceFailureException("Cannot build the graph access projection", exception);

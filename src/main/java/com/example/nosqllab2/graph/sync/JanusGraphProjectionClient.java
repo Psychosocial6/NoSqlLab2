@@ -31,14 +31,14 @@ class JanusGraphProjectionClient {
     }
 
     ReconciliationResult reconcile(GraphProjection projection, boolean dryRun) {
-        var payload = Map.of("vertices", projection.vertices(), "edges", projection.edges(), "dryRun", dryRun);
+        Map<String, Object> payload = Map.of("vertices", projection.vertices(), "edges", projection.edges(), "dryRun", dryRun);
         try {
-            var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(130))
+            HttpRequest request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(130))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)))
                     .build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 JsonNode body = json.readTree(response.body());
                 throw new DataAccessResourceFailureException("JanusGraph reconciliation failed: "

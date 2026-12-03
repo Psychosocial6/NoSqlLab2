@@ -52,9 +52,9 @@ public class NotificationController {
                 || size < 1 || size > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid period or page size");
         }
-        var query = new HistoryQuery(principal.id(), from, to, size, sort);
-        var position = cursor == null ? null : resume(session, cursor, query, NotificationService.HistoryCursor.class);
-        var page = notifications.findUserEvents(query.userId(), from, to, size, sort, position);
+        HistoryQuery query = new HistoryQuery(principal.id(), from, to, size, sort);
+        NotificationService.HistoryCursor position = cursor == null ? null : resume(session, cursor, query, NotificationService.HistoryCursor.class);
+        NotificationService.HistoryPage page = notifications.findUserEvents(query.userId(), from, to, size, sort, position);
         UUID next = page.next() == null ? null : remember(session, query, page.next());
         return new PageResponse<>(page.events(), next);
     }
@@ -64,8 +64,8 @@ public class NotificationController {
             @AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID notificationId,
             @RequestParam YearMonth month, @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) UUID cursor, HttpSession session) {
-        var period = monthPeriod(month);
-        var query = new AttemptsQuery(principal.id(), notificationId, month, size);
+        MonthPeriod period = monthPeriod(month);
+        AttemptsQuery query = new AttemptsQuery(principal.id(), notificationId, month, size);
         Pageable pageable = pageRequest(session, cursor, query, size);
         boolean owned = attempts.findLatestAttempt(notificationId, month.atDay(1))
                 .filter(row -> principal.id().equals(row.userId()))
@@ -73,7 +73,7 @@ public class NotificationController {
         if (!owned) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Notification attempts not found");
         }
-        var page = attempts.findAttempts(notificationId, month.atDay(1), period.from(), period.to(), pageable);
+        Slice<NotificationDeliveryAttempt> page = attempts.findAttempts(notificationId, month.atDay(1), period.from(), period.to(), pageable);
         if (page.getContent().stream().anyMatch(row -> !principal.id().equals(row.userId()))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Notification attempts not found");
         }
@@ -89,10 +89,10 @@ public class NotificationController {
         if (channel.isBlank() || status.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Channel and status are required");
         }
-        var period = monthPeriod(month);
-        var query = new DeliveriesQuery(principal.id(), channel, status, month, size);
+        MonthPeriod period = monthPeriod(month);
+        DeliveriesQuery query = new DeliveriesQuery(principal.id(), channel, status, month, size);
         Pageable pageable = pageRequest(session, cursor, query, size);
-        var page = deliveries.findDeliveries(channel, status, month.atDay(1), period.from(), period.to(), pageable);
+        Slice<DeliveryByChannelStatus> page = deliveries.findDeliveries(channel, status, month.atDay(1), period.from(), period.to(), pageable);
         return pageResponse(session, query, page);
     }
 
@@ -104,8 +104,8 @@ public class NotificationController {
     private static MonthPeriod monthPeriod(YearMonth month) {
         try {
             Math.toIntExact(month.atDay(1).toEpochDay());
-            var from = month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
-            var to = month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+            Instant from = month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+            Instant to = month.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
             from.toEpochMilli();
             to.toEpochMilli();
             return new MonthPeriod(from, to);
@@ -128,8 +128,8 @@ public class NotificationController {
 
     private static <T> T resume(HttpSession session, UUID token, Object query, Class<T> positionType) {
         synchronized (WebUtils.getSessionMutex(session)) {
-            var store = (CursorStore) session.getAttribute(CURSORS);
-            var saved = store == null ? null : store.positions.get(token);
+            CursorStore store = (CursorStore) session.getAttribute(CURSORS);
+            SavedCursor saved = store == null ? null : store.positions.get(token);
             if (saved == null || !saved.query().equals(query)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid notification cursor");
             }
@@ -139,7 +139,7 @@ public class NotificationController {
 
     private static UUID remember(HttpSession session, Object query, Object position) {
         synchronized (WebUtils.getSessionMutex(session)) {
-            var store = (CursorStore) session.getAttribute(CURSORS);
+            CursorStore store = (CursorStore) session.getAttribute(CURSORS);
             if (store == null) {
                 store = new CursorStore();
                 session.setAttribute(CURSORS, store);
