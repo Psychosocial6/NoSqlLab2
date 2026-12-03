@@ -10,5 +10,5 @@ services:
       JAVA_OPTIONS: "-Xms256m -Xmx768m"
     volumes:
       - ./gremlin-server.yaml:/graph-config/gremlin-server.yaml:ro
-      - ./bindings.groovy:/graph-config/bindings.groovy:ro
+      - ${JANUSGRAPH_SERVER_JAR:?Run docker/start-janusgraph.ps1}:/opt/janusgraph/lib/graph-server.jar:ro
       - ${JANUSGRAPH_PROPERTIES_FILE:?Run docker/start-janusgraph.ps1}:/graph-config/janusgraph.properties:ro

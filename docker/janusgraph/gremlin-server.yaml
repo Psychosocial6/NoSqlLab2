@@ -1,16 +1,13 @@
 host: 0.0.0.0
 port: 8182
-channelizer: org.apache.tinkerpop.gremlin.server.channel.WsAndHttpChannelizer
+channelizer: com.example.nosqllab2.graph.server.AccessGraphChannelizer
+graphManager: com.example.nosqllab2.graph.server.AccessGraphManager
 evaluationTimeout: 120000
 maxContentLength: 4194304
 graphs:
   graph: /graph-config/janusgraph.properties
 scriptEngines:
-  gremlin-groovy:
-    plugins:
-      org.apache.tinkerpop.gremlin.server.jsr223.GremlinServerGremlinPlugin: {}
-      org.apache.tinkerpop.gremlin.jsr223.ScriptFileGremlinPlugin:
-        files: [/graph-config/bindings.groovy]
+  gremlin-lang: {}
 serializers:
   - className: org.apache.tinkerpop.gremlin.util.ser.GraphBinaryMessageSerializerV1
     config:
