@@ -1,0 +1,14 @@
+services:
+  janusgraph:
+    image: docker.io/janusgraph/janusgraph:1.1.0
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:8182:8182"
+    entrypoint: ["/opt/janusgraph/bin/janusgraph-server.sh"]
+    command: ["/graph-config/gremlin-server.yaml"]
+    environment:
+      JAVA_OPTIONS: "-Xms256m -Xmx768m"
+    volumes:
+      - ./gremlin-server.yaml:/graph-config/gremlin-server.yaml:ro
+      - ./bindings.groovy:/graph-config/bindings.groovy:ro
+      - ${JANUSGRAPH_PROPERTIES_FILE:?Run docker/start-janusgraph.ps1}:/graph-config/janusgraph.properties:ro
