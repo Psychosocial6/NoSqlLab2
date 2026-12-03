@@ -3,7 +3,6 @@ package com.example.nosqllab2.graph.sync;
 import com.example.nosqllab2.graph.sync.GraphProjectionController.ReconciliationResult;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -15,7 +14,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 
@@ -25,37 +23,28 @@ class JanusGraphProjectionClient {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ObjectMapper json;
     private final URI endpoint;
-    private final String script;
 
-    JanusGraphProjectionClient(ObjectMapper json, @Value("${graph.projection.endpoint:http://127.0.0.1:8182/}") URI endpoint)
-            throws IOException {
+    JanusGraphProjectionClient(ObjectMapper json,
+                               @Value("${graph.projection.endpoint:http://127.0.0.1:8182/}") URI endpoint) {
         this.json = json;
-        this.endpoint = endpoint;
-        this.script = new ClassPathResource("graph/reconcile.groovy").getContentAsString(StandardCharsets.UTF_8);
+        this.endpoint = endpoint.resolve("/reconcile");
     }
 
     ReconciliationResult reconcile(GraphProjection projection, boolean dryRun) {
-        var bindings = Map.of("owner", GraphProjection.OWNER, "vertices", projection.vertices(),
-                "edges", projection.edges(), "dryRun", dryRun);
+        var payload = Map.of("vertices", projection.vertices(), "edges", projection.edges(), "dryRun", dryRun);
         try {
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(130))
                     .header("Content-Type", "application/json")
-                    .header("Accept", "application/vnd.gremlin-v3.0+json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
-                            Map.of("gremlin", script, "bindings", bindings))))
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)))
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            JsonNode body = json.readTree(response.body());
-            JsonNode status = body.path("status");
-            if (response.statusCode() != 200 || status.path("code").asInt() != 200) {
+            if (response.statusCode() != 200) {
+                JsonNode body = json.readTree(response.body());
                 throw new DataAccessResourceFailureException("JanusGraph reconciliation failed: "
-                        + status.path("message").asString(body.path("message").asString("HTTP " + response.statusCode())));
+                        + body.path("message").asString("HTTP " + response.statusCode()));
             }
-            JsonNode data = body.path("result").path("data");
-            if (data.isObject()) data = data.path("@value");
-            JsonNode result = data.path(0);
-            if (!result.isString()) throw new DataAccessResourceFailureException("Missing JanusGraph reconciliation result");
-            return json.readValue(result.stringValue(), ReconciliationResult.class);
+            return json.readValue(response.body(), ReconciliationResult.class);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new DataAccessResourceFailureException("Interrupted while reconciling JanusGraph", exception);
