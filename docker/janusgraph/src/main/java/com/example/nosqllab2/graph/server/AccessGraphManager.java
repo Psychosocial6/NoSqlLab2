@@ -41,7 +41,7 @@ public final class AccessGraphManager extends DefaultGraphManager {
                     management.makeEdgeLabel(label).multiplicity(Multiplicity.SIMPLE).make();
                 }
             }
-            for (String key : List.of("externalId", "projection", "displayName", "sourceId", "action", "path", "origin")) {
+            for (String key : List.of("externalId", "projection", "displayName", "sourceId", "action", "path", "origin", "benchmarkState")) {
                 if (management.getPropertyKey(key) == null) {
                     management.makePropertyKey(key).dataType(String.class).cardinality(Cardinality.SINGLE).make();
                 }
