@@ -11,8 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-record GraphProjection(List<Vertex> vertices, List<Edge> edges) {
-    static final String OWNER = "access-control-v1";
+public record GraphProjection(List<Vertex> vertices, List<Edge> edges) {
+    public static final String OWNER = "access-control-v1";
 
     static GraphProjection from(AccessPolicy policy, List<AccessUser> users) {
         Map<String, Vertex> vertices = new LinkedHashMap<>();

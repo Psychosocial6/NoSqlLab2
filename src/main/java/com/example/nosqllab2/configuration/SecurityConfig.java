@@ -60,6 +60,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/auth/me", "/api/analytics/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/admin/notifications/deliveries").hasRole(UserRoles.ADMIN)
                         .requestMatchers(HttpMethod.POST, "/api/admin/graph/reconcile").hasRole(UserRoles.ADMIN)
+                        .requestMatchers(HttpMethod.GET, "/api/admin/graph/neighbors", "/api/admin/graph/permissions",
+                                "/api/admin/graph/components").hasRole(UserRoles.ADMIN)
                         .requestMatchers(HttpMethod.GET, "/api/notifications", "/api/notifications/*/attempts",
                                 "/ws/notifications").authenticated()
                         .anyRequest().denyAll())
