@@ -8,6 +8,8 @@ import org.janusgraph.core.Cardinality;
 import org.janusgraph.core.JanusGraph;
 import org.janusgraph.core.Multiplicity;
 import org.janusgraph.core.schema.ConsistencyModifier;
+import org.janusgraph.core.schema.JanusGraphIndex;
+import org.janusgraph.core.schema.JanusGraphManagement;
 import org.janusgraph.core.schema.SchemaStatus;
 
 public final class AccessGraphManager extends DefaultGraphManager {
@@ -27,7 +29,7 @@ public final class AccessGraphManager extends DefaultGraphManager {
     }
 
     private static void initializeSchema(JanusGraph graph) {
-        var management = graph.openManagement();
+        JanusGraphManagement management = graph.openManagement();
         try {
             for (String label : List.of("User", "Role", "Permission", "Resource")) {
                 if (management.getVertexLabel(label) == null) {
@@ -45,7 +47,7 @@ public final class AccessGraphManager extends DefaultGraphManager {
                 }
             }
             if (management.getGraphIndex("byExternalId") == null) {
-                var index = management.buildIndex("byExternalId", Vertex.class)
+                JanusGraphIndex index = management.buildIndex("byExternalId", Vertex.class)
                         .addKey(management.getPropertyKey("externalId")).unique().buildCompositeIndex();
                 management.setConsistency(index, ConsistencyModifier.LOCK);
             }
@@ -56,9 +58,9 @@ public final class AccessGraphManager extends DefaultGraphManager {
             }
         }
 
-        var check = graph.openManagement();
+        JanusGraphManagement check = graph.openManagement();
         try {
-            var index = check.getGraphIndex("byExternalId");
+            JanusGraphIndex index = check.getGraphIndex("byExternalId");
             if (!index.isCompositeIndex() || !index.isUnique()
                     || index.getIndexStatus(check.getPropertyKey("externalId")) != SchemaStatus.ENABLED) {
                 throw new IllegalStateException("Expected an enabled unique composite index byExternalId");

@@ -1,6 +1,7 @@
 package com.example.nosqllab2.graph.server;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,9 @@ import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
 import org.janusgraph.core.JanusGraph;
+import org.janusgraph.core.JanusGraphTransaction;
 
 final class ProjectionReconciler {
     private static final String EXTERNAL_ID = "externalId";
@@ -28,23 +31,23 @@ final class ProjectionReconciler {
         if (request.dryRun == null) {
             throw new IllegalArgumentException("dryRun is required");
         }
-        var desiredVertices = index(request.vertices, "vertices");
-        var desiredEdges = index(request.edges, "edges");
-        for (var edge : desiredEdges.values()) {
+        Map<String, Entry> desiredVertices = index(request.vertices, "vertices");
+        Map<String, EdgeEntry> desiredEdges = index(request.edges, "edges");
+        for (EdgeEntry edge : desiredEdges.values()) {
             if (edge.from == null || edge.to == null
                     || !desiredVertices.containsKey(edge.from) || !desiredVertices.containsKey(edge.to)) {
                 throw new IllegalArgumentException("Unknown endpoint for edge " + edge.externalId);
             }
         }
 
-        var tx = graph.newTransaction();
+        JanusGraphTransaction tx = graph.newTransaction();
         try {
-            var traversal = tx.traversal();
+            GraphTraversalSource traversal = tx.traversal();
             Map<String, Vertex> currentVertices = new LinkedHashMap<>();
             Map<String, Vertex> vertexRemovals = new LinkedHashMap<>();
             for (Vertex vertex : traversal.V().has(PROJECTION, OWNER).toList()) {
                 String id = externalId(vertex);
-                var desired = desiredVertices.get(id);
+                Entry desired = desiredVertices.get(id);
                 if (desired != null && vertex.label().equals(desired.label)) {
                     currentVertices.put(id, vertex);
                 } else {
@@ -57,7 +60,7 @@ final class ProjectionReconciler {
             List<Edge> edgeRemovals = new ArrayList<>();
             for (Edge edge : traversal.E().has(PROJECTION, OWNER).toList()) {
                 String id = externalId(edge);
-                var desired = desiredEdges.get(id);
+                EdgeEntry desired = desiredEdges.get(id);
                 String from = externalId(edge.outVertex());
                 String to = externalId(edge.inVertex());
                 if (desired != null && !currentEdges.containsKey(id) && edge.label().equals(desired.label)
@@ -69,8 +72,8 @@ final class ProjectionReconciler {
                 }
             }
 
-            var vertexChanges = new Changes<>(desiredVertices, currentVertices);
-            var edgeChanges = new Changes<>(desiredEdges, currentEdges);
+            Changes<Entry> vertexChanges = new Changes<>(desiredVertices, currentVertices);
+            Changes<EdgeEntry> edgeChanges = new Changes<>(desiredEdges, currentEdges);
             if (!request.dryRun) {
                 edgeRemovals.forEach(Edge::remove);
                 vertexRemovals.values().forEach(Vertex::remove);
@@ -102,7 +105,7 @@ final class ProjectionReconciler {
     }
 
     private static void checkUnmanagedEdges(Vertex vertex) {
-        var edges = vertex.edges(Direction.BOTH);
+        Iterator<Edge> edges = vertex.edges(Direction.BOTH);
         while (edges.hasNext()) {
             if (!OWNER.equals(edges.next().property(PROJECTION).orElse(null))) {
                 throw new IllegalStateException("A stale projection vertex has an unmanaged edge");

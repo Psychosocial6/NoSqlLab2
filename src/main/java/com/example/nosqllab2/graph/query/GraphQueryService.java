@@ -51,16 +51,16 @@ public class GraphQueryService {
         return execute(() -> {
             long started = System.nanoTime();
             requireVertex(externalId, null);
-            var rows = walk(externalId, depth, direction).project("externalId", "label", "pathSize")
+            List<Map<String, Object>> rows = walk(externalId, depth, direction).project("externalId", "label", "pathSize")
                     .by("externalId").by(T.label).by(__.path().count(Scope.local)).toList();
             Map<String, Neighbor> shortest = new HashMap<>();
-            for (var row : rows) {
+            for (Map<String, Object> row : rows) {
                 String id = text(row, "externalId");
                 int distance = (((Number) row.get("pathSize")).intValue() - 1) / 2;
-                var neighbor = new Neighbor(id, text(row, "label"), distance);
+                Neighbor neighbor = new Neighbor(id, text(row, "label"), distance);
                 shortest.merge(id, neighbor, (a, b) -> a.depth() <= b.depth() ? a : b);
             }
-            var neighbors = shortest.values().stream()
+            List<Neighbor> neighbors = shortest.values().stream()
                     .sorted(Comparator.comparingInt(Neighbor::depth).thenComparing(Neighbor::externalId)).toList();
             String metrics = profile ? walk(externalId, depth, direction).profile().next().toString() : null;
             return new Neighbors(externalId, depth, direction, neighbors, elapsed(started), metrics);
@@ -73,7 +73,7 @@ public class GraphQueryService {
             long started = System.nanoTime();
             String externalId = "User:" + userId;
             requireVertex(externalId, "User");
-            var rows = graph.V().has("externalId", externalId).hasLabel("User").has("projection", OWNER)
+            List<Map<String, Object>> rows = graph.V().has("externalId", externalId).hasLabel("User").has("projection", OWNER)
                     .outE("HAS_ROLE").has("projection", OWNER).inV().hasLabel("Role").has("projection", OWNER)
                     .emit().repeat(__.outE("INHERITS").has("projection", OWNER).inV()
                             .hasLabel("Role").has("projection", OWNER).simplePath())
@@ -82,7 +82,7 @@ public class GraphQueryService {
                     .project("externalId", "action", "resourceId", "path")
                     .by(__.select("p").values("externalId")).by(__.select("p").values("action"))
                     .by(__.select("r").values("externalId")).by(__.select("r").values("path")).toList();
-            var permissions = rows.stream().map(row -> new Permission(text(row, "externalId"), text(row, "action"),
+            List<Permission> permissions = rows.stream().map(row -> new Permission(text(row, "externalId"), text(row, "action"),
                             text(row, "resourceId"), text(row, "path")))
                     .sorted(Comparator.comparing(Permission::externalId)).toList();
             return new Permissions(userId, permissions, elapsed(started));
@@ -92,7 +92,7 @@ public class GraphQueryService {
     Components components() {
         return execute(() -> {
             long started = System.nanoTime();
-            var input = graph.V().has("projection", OWNER).fold().project("vertices", "edges")
+            Map<String, Object> input = graph.V().has("projection", OWNER).fold().project("vertices", "edges")
                     .by(__.unfold().project("externalId", "label").by("externalId").by(T.label).fold())
                     .by(__.unfold().outE().has("projection", OWNER)
                             .where(__.inV().has("projection", OWNER))
@@ -103,7 +103,7 @@ public class GraphQueryService {
     }
 
     private Components computeComponents(Map<String, Object> input, long started) {
-        try (var snapshot = TinkerGraph.open()) {
+        try (TinkerGraph snapshot = TinkerGraph.open()) {
             Map<String, Vertex> vertices = new HashMap<>();
             for (Object value : (List<?>) input.get("vertices")) {
                 Map<?, ?> row = (Map<?, ?>) value;
@@ -119,17 +119,17 @@ public class GraphQueryService {
             }
             long loaded = System.nanoTime();
             List<Map<String, Object>> rows;
-            try (var computer = snapshot.traversal().withComputer(TinkerGraphComputer.class)) {
+            try (GraphTraversalSource computer = snapshot.traversal().withComputer(TinkerGraphComputer.class)) {
                 rows = computer.V().connectedComponent().with(ConnectedComponent.propertyName, "component")
                         .project("externalId", "component").by("externalId").by("component").toList();
             }
             long computed = System.nanoTime();
             Map<Object, List<String>> groups = new HashMap<>();
-            for (var row : rows) {
+            for (Map<String, Object> row : rows) {
                 groups.computeIfAbsent(row.get("component"), ignored -> new ArrayList<>()).add(text(row, "externalId"));
             }
-            var components = groups.values().stream().map(members -> {
-                var sorted = members.stream().sorted().toList();
+            List<Component> components = groups.values().stream().map(members -> {
+                List<String> sorted = members.stream().sorted().toList();
                 return new Component(sorted.getFirst(), sorted);
             }).sorted(Comparator.comparing(Component::componentId)).toList();
             return new Components("connectedComponent", "TinkerGraphComputer", "weak", vertices.size(), edgeCount,
@@ -150,7 +150,7 @@ public class GraphQueryService {
     }
 
     private void requireVertex(String externalId, String label) {
-        var start = graph.V().has("externalId", externalId).has("projection", OWNER);
+        GraphTraversal<Vertex, Vertex> start = graph.V().has("externalId", externalId).has("projection", OWNER);
         if (label != null) start = start.hasLabel(label);
         if (start.limit(1).count().next() == 0) {
             throw new ApplicationException(HttpStatus.NOT_FOUND, "Projection vertex not found: " + externalId);

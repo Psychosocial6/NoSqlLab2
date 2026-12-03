@@ -97,7 +97,7 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
 
         private void reconcile(ChannelHandlerContext context, byte[] body) {
             try {
-                var request = json.readValue(body, ProjectionReconciler.Request.class);
+                ProjectionReconciler.Request request = json.readValue(body, ProjectionReconciler.Request.class);
                 if (request == null) {
                     throw new IllegalArgumentException("Expected a JSON request object");
                 }
@@ -119,7 +119,7 @@ public final class AccessGraphChannelizer extends AbstractChannelizer {
                 context.close();
                 return;
             }
-            var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(content));
+            DefaultFullHttpResponse response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(content));
             response.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
             HttpUtil.setContentLength(response, content.length);
             HttpUtil.setKeepAlive(response, false);
