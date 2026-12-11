@@ -13,8 +13,8 @@ public class ProductAnalyticsService {
     private final ProductChangeRepository repository;
 
     public List<ChangeIntervalStat> getChangeAnalytics(String fromInterval, String toInterval) {
-        var byInterval = new TreeMap<String, ProductChangeRepository.IntervalShard>();
-        for (var shard : repository.read(ChangeIntervals.range(fromInterval, toInterval))) {
+        TreeMap<String, ProductChangeRepository.IntervalShard> byInterval = new TreeMap<>();
+        for (ProductChangeRepository.IntervalShard shard : repository.read(ChangeIntervals.range(fromInterval, toInterval))) {
             byInterval.merge(shard.interval(), shard, ProductChangeRepository.IntervalShard::combine);
         }
         return byInterval.values().stream()
