@@ -18,11 +18,11 @@ import java.util.List;
 @ConditionalOnProperty(name = "graph.projection.enabled", havingValue = "true")
 class GraphProjectionService {
     private final UserRepository users;
-    private final JanusGraphProjectionClient graph;
+    private final ProjectionReconciler graph;
     private final ObjectMapper json;
     private final Resource policyFile;
 
-    GraphProjectionService(UserRepository users, JanusGraphProjectionClient graph, ObjectMapper json,
+    GraphProjectionService(UserRepository users, ProjectionReconciler graph, ObjectMapper json,
                            @Value("${graph.projection.policy:classpath:graph/access-policy.json}") Resource policyFile) {
         this.users = users;
         this.graph = graph;
@@ -39,6 +39,10 @@ class GraphProjectionService {
         } catch (IOException | JacksonException | IllegalArgumentException | NullPointerException exception) {
             throw new DataAccessResourceFailureException("Cannot build the graph access projection", exception);
         }
-        return graph.reconcile(projection, dryRun);
+        try {
+            return graph.reconcile(projection, dryRun);
+        } catch (RuntimeException exception) {
+            throw new DataAccessResourceFailureException("Cannot reconcile JanusGraph", exception);
+        }
     }
 }

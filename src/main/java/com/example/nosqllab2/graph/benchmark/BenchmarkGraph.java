@@ -1,4 +1,9 @@
-package com.example.nosqllab2.graph.server;
+package com.example.nosqllab2.graph.benchmark;
+
+import com.example.nosqllab2.exceptions.ApplicationException;
+import com.example.nosqllab2.graph.benchmark.GraphBenchmarkController.Dataset;
+import com.example.nosqllab2.graph.benchmark.GraphBenchmarkController.Removed;
+import com.example.nosqllab2.graph.benchmark.GraphBenchmarkController.Traversal;
 
 import org.apache.tinkerpop.gremlin.process.traversal.Scope;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
@@ -10,19 +15,23 @@ import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.janusgraph.core.JanusGraph;
 import org.janusgraph.core.JanusGraphTransaction;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
 
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 
+@Service
+@ConditionalOnProperty(name = "graph.projection.enabled", havingValue = "true")
 final class BenchmarkGraph {
     private final JanusGraph graph;
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
@@ -31,8 +40,8 @@ final class BenchmarkGraph {
         this.graph = graph;
     }
 
-    Map<String, Object> prepare(Integer count) {
-        int vertices = vertices(count);
+    Dataset prepare(int vertices) {
+        validateVertices(vertices);
         return locked(lock.writeLock(), () -> {
             long started = System.nanoTime();
             JanusGraphTransaction tx = graph.newTransaction();
@@ -42,7 +51,8 @@ final class BenchmarkGraph {
                     return statusUnlocked(vertices, true, 0);
                 }
                 if (traversal.V().has("projection", owner(vertices)).hasNext()) {
-                    throw new IllegalStateException("Incomplete dataset; delete this benchmark dataset before recreating it");
+                    throw new ApplicationException(HttpStatus.CONFLICT,
+                            "Incomplete dataset; delete this benchmark dataset before recreating it");
                 }
                 Vertex previous = null;
                 for (int index = 0; index < vertices; index++) {
@@ -72,38 +82,39 @@ final class BenchmarkGraph {
         });
     }
 
-    Map<String, Object> status(Integer count) {
-        int vertices = vertices(count);
+    Dataset status(int vertices) {
+        validateVertices(vertices);
         return locked(lock.readLock(), () -> statusUnlocked(vertices, true, 0));
     }
 
-    private Map<String, Object> statusUnlocked(int vertices, boolean reused, double generationMs) {
+    private Dataset statusUnlocked(int vertices, boolean reused, double generationMs) {
         JanusGraphTransaction tx = graph.newTransaction();
         try {
             GraphTraversalSource traversal = tx.traversal();
             if (!traversal.V().has("externalId", vertexId(vertices, 0)).has("projection", owner(vertices))
                     .has("benchmarkState", "ready").hasNext()) {
-                throw new NoSuchElementException("Ready benchmark dataset not found; prepare the dataset first");
+                throw new ApplicationException(HttpStatus.NOT_FOUND,
+                        "Ready benchmark dataset not found; prepare the dataset first");
             }
             long actualVertices = traversal.V().has("projection", owner(vertices)).count().next();
             long actualEdges = traversal.E().has("projection", owner(vertices)).count().next();
             if (actualVertices != vertices || actualEdges != vertices - 1) {
-                throw new IllegalStateException("Benchmark dataset counts do not match its chain; delete and recreate it");
+                throw new ApplicationException(HttpStatus.CONFLICT,
+                        "Benchmark dataset counts do not match its chain; delete and recreate it");
             }
-            return Map.of("datasetId", "chain-" + vertices, "startExternalId", vertexId(vertices, 0),
-                    "vertices", actualVertices, "edges", actualEdges, "reused", reused,
-                    "generationMs", generationMs, "storageBackend", graph.configuration().getString("storage.backend"));
+            return new Dataset("chain-" + vertices, vertexId(vertices, 0), actualVertices, actualEdges,
+                    reused, generationMs, graph.configuration().getString("storage.backend"));
         } finally {
             if (tx.isOpen()) tx.rollback();
         }
     }
 
-    Map<String, Object> traverse(Integer count, Integer requestedDepth) {
-        int vertices = vertices(count);
-        if (requestedDepth == null || requestedDepth < 1 || requestedDepth >= vertices || requestedDepth > 10_000) {
-            throw new IllegalArgumentException("depth must be 1..min(vertices - 1, 10000)");
+    Traversal traverse(int vertices, int depth) {
+        validateVertices(vertices);
+        if (depth < 1 || depth >= vertices || depth > 10_000) {
+            throw new ApplicationException(HttpStatus.BAD_REQUEST, "depth must be 1..min(vertices - 1, 10000)");
         }
-        int depth = requestedDepth;
+        long appStarted = System.nanoTime();
         return locked(lock.readLock(), () -> {
             String runId = UUID.randomUUID().toString();
             long started = System.nanoTime();
@@ -132,27 +143,21 @@ final class BenchmarkGraph {
             }
             double elapsedMs = elapsed(started);
             if (visitedVertices == 0) {
-                throw new NoSuchElementException("Ready benchmark dataset not found; prepare the dataset first");
+                throw new ApplicationException(HttpStatus.NOT_FOUND,
+                        "Ready benchmark dataset not found; prepare the dataset first");
             }
             if (visitedVertices != depth + 1L || visitedEdges != depth) {
-                throw new IllegalStateException("Traversal did not reach the requested chain depth; recreate the dataset");
+                throw new ApplicationException(HttpStatus.CONFLICT,
+                        "Traversal did not reach the requested chain depth; recreate the dataset");
             }
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("runId", runId);
-            result.put("datasetId", "chain-" + vertices);
-            result.put("graphVertices", vertices);
-            result.put("graphEdges", vertices - 1);
-            result.put("depth", depth);
-            result.put("visitedVertices", visitedVertices);
-            result.put("visitedEdges", visitedEdges);
-            result.put("elapsedMs", elapsedMs);
-            result.put("storageBackend", graph.configuration().getString("storage.backend"));
-            return result;
+            return new Traversal(runId, "chain-" + vertices, vertices, vertices - 1L, depth,
+                    visitedVertices, visitedEdges, elapsedMs, graph.configuration().getString("storage.backend"),
+                    elapsed(appStarted));
         });
     }
 
-    Map<String, Object> clear(Integer count) {
-        int vertices = vertices(count);
+    Removed clear(int vertices) {
+        validateVertices(vertices);
         return locked(lock.writeLock(), () -> {
             JanusGraphTransaction tx = graph.newTransaction();
             try {
@@ -165,23 +170,24 @@ final class BenchmarkGraph {
                         if (!owner(vertices).equals(edge.property("projection").orElse(null))
                                 || !owner(vertices).equals(edge.outVertex().property("projection").orElse(null))
                                 || !owner(vertices).equals(edge.inVertex().property("projection").orElse(null))) {
-                            throw new IllegalStateException("Dataset has a connection to unmanaged data");
+                            throw new ApplicationException(HttpStatus.CONFLICT, "Dataset has a connection to unmanaged data");
                         }
                     }
                 }
                 long edges = traversal.E().has("projection", owner(vertices)).count().next();
                 owned.forEach(Vertex::remove);
                 tx.commit();
-                return Map.of("datasetId", "chain-" + vertices, "removedVertices", owned.size(), "removedEdges", edges);
+                return new Removed("chain-" + vertices, owned.size(), edges);
             } finally {
                 if (tx.isOpen()) tx.rollback();
             }
         });
     }
 
-    private static int vertices(Integer count) {
-        if (count == null || count < 2 || count > 20_000) throw new IllegalArgumentException("vertices must be 2..20000");
-        return count;
+    private static void validateVertices(int vertices) {
+        if (vertices < 2 || vertices > 20_000) {
+            throw new ApplicationException(HttpStatus.BAD_REQUEST, "vertices must be 2..20000");
+        }
     }
 
     private static String owner(int vertices) { return "access-benchmark-v1:chain-" + vertices; }
@@ -189,12 +195,17 @@ final class BenchmarkGraph {
     private static double elapsed(long started) { return (System.nanoTime() - started) / 1_000_000.0; }
 
     private static <T> T locked(Lock lock, Supplier<T> operation) {
-        if (!lock.tryLock()) throw new IllegalStateException("Benchmark dataset is busy; wait for its current operation");
-        try { return operation.get(); } finally { lock.unlock(); }
-    }
-
-    static final class Request {
-        public Integer vertices;
-        public Integer depth;
+        if (!lock.tryLock()) {
+            throw new ApplicationException(HttpStatus.CONFLICT, "Benchmark dataset is busy; wait for its current operation");
+        }
+        try {
+            return operation.get();
+        } catch (ApplicationException exception) {
+            throw exception;
+        } catch (RuntimeException | StackOverflowError exception) {
+            throw new DataAccessResourceFailureException("Cannot run JanusGraph benchmark", exception);
+        } finally {
+            lock.unlock();
+        }
     }
 }

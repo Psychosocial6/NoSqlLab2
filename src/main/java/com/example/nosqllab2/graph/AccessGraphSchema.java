@@ -1,8 +1,6 @@
-package com.example.nosqllab2.graph.server;
+package com.example.nosqllab2.graph;
 
 import java.util.List;
-import org.apache.tinkerpop.gremlin.server.Settings;
-import org.apache.tinkerpop.gremlin.server.util.DefaultGraphManager;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.janusgraph.core.Cardinality;
 import org.janusgraph.core.JanusGraph;
@@ -12,23 +10,11 @@ import org.janusgraph.core.schema.JanusGraphIndex;
 import org.janusgraph.core.schema.JanusGraphManagement;
 import org.janusgraph.core.schema.SchemaStatus;
 
-public final class AccessGraphManager extends DefaultGraphManager {
-    public AccessGraphManager(Settings settings) {
-        super(settings);
-        JanusGraph graph = (JanusGraph) getGraph("graph");
-        if (graph == null) {
-            throw new IllegalStateException("JanusGraph could not open the access graph");
-        }
-        try {
-            initializeSchema(graph);
-            putTraversalSource("g", graph.traversal());
-        } catch (RuntimeException exception) {
-            graph.close();
-            throw exception;
-        }
+final class AccessGraphSchema {
+    private AccessGraphSchema() {
     }
 
-    private static void initializeSchema(JanusGraph graph) {
+    static void initialize(JanusGraph graph) {
         JanusGraphManagement management = graph.openManagement();
         try {
             for (String label : List.of("User", "Role", "Permission", "Resource")) {
