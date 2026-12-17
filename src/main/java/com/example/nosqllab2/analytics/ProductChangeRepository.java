@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -40,7 +41,7 @@ public class ProductChangeRepository {
     }
 
     private static IntervalShard fromDocument(QueryDocumentSnapshot document) {
-        var lastUpdated = document.getDate("lastUpdated");
+        Date lastUpdated = document.getDate("lastUpdated");
         Long changeCount = document.getLong("changeCount");
         return new IntervalShard(document.getString("intervalKey"), changeCount == null ? 0 : changeCount,
                 lastUpdated == null ? Instant.EPOCH : lastUpdated.toInstant());

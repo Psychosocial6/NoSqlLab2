@@ -58,7 +58,7 @@ public class WebSocketDeliveryService {
     @EventListener
     void closeEndedSession(HttpSessionDestroyedEvent event) {
         connections.forEach((id, connection) -> {
-            var socket = connection.socket();
+            WebSocketSession socket = connection.socket();
             if (event.getId().equals(socket.getAttributes().get(HttpSessionHandshakeInterceptor.HTTP_SESSION_ID_ATTR_NAME))
                     && connections.remove(id, connection)) {
                 try {
@@ -73,14 +73,14 @@ public class WebSocketDeliveryService {
     public void send(String userId, String message) {
         UUID notificationId = notifications.create(userId, CHANNEL, message);
         UUID attemptId = UUID.randomUUID();
-        var attempt = new Attempt(notificationId, userId, message, Instant.now().plus(ackTimeout));
-        var frame = new TextMessage(json.writeValueAsString(
+        Attempt attempt = new Attempt(notificationId, userId, message, Instant.now().plus(ackTimeout));
+        TextMessage frame = new TextMessage(json.writeValueAsString(
                 new NotificationFrame("NOTIFICATION", notificationId, attemptId, message)));
         attempts.put(attemptId, attempt);
 
         boolean connected = false;
         boolean sent = false;
-        for (var connection : connections.values()) {
+        for (Connection connection : connections.values()) {
             if (connection.userId().equals(userId) && connection.socket().isOpen()) {
                 connected = true;
                 sent |= sendFrame(connection.socket(), frame);
@@ -98,7 +98,7 @@ public class WebSocketDeliveryService {
     }
 
     boolean acknowledge(String userId, UUID attemptId) {
-        var attempt = attempts.get(attemptId);
+        Attempt attempt = attempts.get(attemptId);
         if (attempt == null || !attempt.userId.equals(userId)) {
             return false;
         }
@@ -117,7 +117,7 @@ public class WebSocketDeliveryService {
     }
 
     void reply(WebSocketSession session, String type, UUID attemptId) {
-        var connection = connections.get(session.getId());
+        Connection connection = connections.get(session.getId());
         if (connection != null) {
             sendFrame(connection.socket(), new TextMessage(json.writeValueAsString(new AckFrame(type, attemptId))));
         }
