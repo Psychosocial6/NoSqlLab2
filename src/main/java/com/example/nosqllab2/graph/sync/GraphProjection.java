@@ -94,6 +94,12 @@ public record GraphProjection(List<Vertex> vertices, List<Edge> edges) {
         return new Edge(label + ":" + StorageKey.hash(key), label, from, to, Map.of("origin", origin));
     }
 
-    record Vertex(String externalId, String label, Map<String, String> properties) {}
-    record Edge(String externalId, String label, String from, String to, Map<String, String> properties) {}
+    interface Entry {
+        String externalId();
+        String label();
+        Map<String, String> properties();
+    }
+
+    record Vertex(String externalId, String label, Map<String, String> properties) implements Entry {}
+    record Edge(String externalId, String label, String from, String to, Map<String, String> properties) implements Entry {}
 }

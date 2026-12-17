@@ -19,7 +19,8 @@ import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.tinkergraph.process.computer.TinkerGraphComputer;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph;
-import org.springframework.beans.factory.annotation.Qualifier;
+import org.janusgraph.core.JanusGraph;
+import org.janusgraph.core.JanusGraphTransaction;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -31,15 +32,15 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 @Service
 @ConditionalOnProperty(name = "graph.projection.enabled", havingValue = "true")
 public class GraphQueryService {
     private static final String OWNER = GraphProjection.OWNER;
-    private final GraphTraversalSource graph;
+    private final JanusGraph graph;
 
-    public GraphQueryService(@Qualifier("janusGraphTraversal") GraphTraversalSource graph) {
+    public GraphQueryService(JanusGraph graph) {
         this.graph = graph;
     }
 
@@ -48,10 +49,10 @@ public class GraphQueryService {
         if (depth < 1 || depth > 2 || direction == null) {
             throw new ApplicationException(HttpStatus.BAD_REQUEST, "Depth must be 1 or 2 and direction must be OUT, IN or BOTH");
         }
-        return execute(() -> {
+        return read(traversal -> {
             long started = System.nanoTime();
-            requireVertex(externalId, null);
-            List<Map<String, Object>> rows = walk(externalId, depth, direction).project("externalId", "label", "pathSize")
+            requireVertex(traversal, externalId, null);
+            List<Map<String, Object>> rows = walk(traversal, externalId, depth, direction).project("externalId", "label", "pathSize")
                     .by("externalId").by(T.label).by(__.path().count(Scope.local)).toList();
             Map<String, Neighbor> shortest = new HashMap<>();
             for (Map<String, Object> row : rows) {
@@ -62,18 +63,18 @@ public class GraphQueryService {
             }
             List<Neighbor> neighbors = shortest.values().stream()
                     .sorted(Comparator.comparingInt(Neighbor::depth).thenComparing(Neighbor::externalId)).toList();
-            String metrics = profile ? walk(externalId, depth, direction).profile().next().toString() : null;
+            String metrics = profile ? walk(traversal, externalId, depth, direction).profile().next().toString() : null;
             return new Neighbors(externalId, depth, direction, neighbors, elapsed(started), metrics);
         });
     }
 
     Permissions permissions(String userId) {
         requireText(userId, "userId");
-        return execute(() -> {
+        return read(traversal -> {
             long started = System.nanoTime();
             String externalId = "User:" + userId;
-            requireVertex(externalId, "User");
-            List<Map<String, Object>> rows = graph.V().has("externalId", externalId).hasLabel("User").has("projection", OWNER)
+            requireVertex(traversal, externalId, "User");
+            List<Map<String, Object>> rows = traversal.V().has("externalId", externalId).hasLabel("User").has("projection", OWNER)
                     .outE("HAS_ROLE").has("projection", OWNER).inV().hasLabel("Role").has("projection", OWNER)
                     .emit().repeat(__.outE("INHERITS").has("projection", OWNER).inV()
                             .hasLabel("Role").has("projection", OWNER).simplePath())
@@ -90,16 +91,14 @@ public class GraphQueryService {
     }
 
     Components components() {
-        return execute(() -> {
-            long started = System.nanoTime();
-            Map<String, Object> input = graph.V().has("projection", OWNER).fold().project("vertices", "edges")
-                    .by(__.unfold().project("externalId", "label").by("externalId").by(T.label).fold())
-                    .by(__.unfold().outE().has("projection", OWNER)
-                            .where(__.inV().has("projection", OWNER))
-                            .project("externalId", "label", "from", "to").by("externalId").by(T.label)
-                            .by(__.outV().values("externalId")).by(__.inV().values("externalId")).fold()).next();
-            return computeComponents(input, started);
-        });
+        long started = System.nanoTime();
+        Map<String, Object> input = read(traversal -> traversal.V().has("projection", OWNER).fold().project("vertices", "edges")
+                .by(__.unfold().project("externalId", "label").by("externalId").by(T.label).fold())
+                .by(__.unfold().outE().has("projection", OWNER)
+                        .where(__.inV().has("projection", OWNER))
+                        .project("externalId", "label", "from", "to").by("externalId").by(T.label)
+                        .by(__.outV().values("externalId")).by(__.inV().values("externalId")).fold()).next());
+        return computeComponents(input, started);
     }
 
     private Components computeComponents(Map<String, Object> input, long started) {
@@ -139,27 +138,35 @@ public class GraphQueryService {
         }
     }
 
-    private GraphTraversal<Vertex, Vertex> walk(String externalId, int depth, Direction direction) {
+    private static GraphTraversal<Vertex, Vertex> walk(GraphTraversalSource traversal, String externalId,
+                                                       int depth, Direction direction) {
         GraphTraversal<Vertex, Edge> next = switch (direction) {
             case OUT -> __.outE();
             case IN -> __.inE();
             case BOTH -> __.bothE();
         };
-        return graph.V().has("externalId", externalId).has("projection", OWNER)
+        return traversal.V().has("externalId", externalId).has("projection", OWNER)
                 .repeat(next.has("projection", OWNER).otherV().has("projection", OWNER).simplePath()).emit().times(depth);
     }
 
-    private void requireVertex(String externalId, String label) {
-        GraphTraversal<Vertex, Vertex> start = graph.V().has("externalId", externalId).has("projection", OWNER);
+    private static void requireVertex(GraphTraversalSource traversal, String externalId, String label) {
+        GraphTraversal<Vertex, Vertex> start = traversal.V().has("externalId", externalId).has("projection", OWNER);
         if (label != null) start = start.hasLabel(label);
         if (start.limit(1).count().next() == 0) {
             throw new ApplicationException(HttpStatus.NOT_FOUND, "Projection vertex not found: " + externalId);
         }
     }
 
-    private static <T> T execute(Supplier<T> operation) {
+    private <T> T read(Function<GraphTraversalSource, T> operation) {
         try {
-            return operation.get();
+            JanusGraphTransaction tx = graph.buildTransaction().readOnly().start();
+            try {
+                return operation.apply(tx.traversal());
+            } finally {
+                if (tx.isOpen()) {
+                    tx.rollback();
+                }
+            }
         } catch (ApplicationException | DataAccessException exception) {
             throw exception;
         } catch (RuntimeException exception) {

@@ -14,9 +14,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/graph/benchmark")
 @ConditionalOnProperty(name = "graph.projection.enabled", havingValue = "true")
 public class GraphBenchmarkController {
-    private final GraphBenchmarkService benchmark;
+    private final BenchmarkGraph benchmark;
 
-    public GraphBenchmarkController(GraphBenchmarkService benchmark) { this.benchmark = benchmark; }
+    GraphBenchmarkController(BenchmarkGraph benchmark) {
+        this.benchmark = benchmark;
+    }
 
     @PostMapping("/dataset")
     public Dataset prepare(@RequestParam(defaultValue = "5000") @Min(2) @Max(20000) int vertices) {
